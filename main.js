@@ -8,15 +8,13 @@ function seasonFor(date) {
   return month >= 3 && month <= 9 ? "summer" : "winter";
 }
 
-function closeIfOpen(date, schedule) {
-  const day = date.getDay();
+function closeIfOpen(date) {
   const mins = date.getHours() * 60 + date.getMinutes();
-  const today = schedule[day];
-  const open = today[0] * 60;
-  const close = today[1] * 60;
-  if (mins >= open && mins < Math.min(close, 24 * 60)) return today[1];
-  if (today[1] > 24 && mins >= open && mins < close) return today[1];
-  const prev = schedule[(day + 6) % 7];
+  const today = schedules[seasonFor(date)][date.getDay()];
+  if (mins >= today[0] * 60 && mins < Math.min(today[1], 24) * 60) return today[1];
+  const prevDate = new Date(date);
+  prevDate.setDate(prevDate.getDate() - 1);
+  const prev = schedules[seasonFor(prevDate)][prevDate.getDay()];
   if (prev[1] > 24 && mins < (prev[1] - 24) * 60) return prev[1];
   return null;
 }
@@ -36,7 +34,7 @@ function paintOpenPill() {
   const pill = document.querySelector("[data-open-pill]");
   if (!pill) return;
   const now = new Date();
-  const close = closeIfOpen(now, schedules[seasonFor(now)]);
+  const close = closeIfOpen(now);
   if (close == null) {
     pill.textContent = "Fechado agora · abre às 10h";
     pill.classList.remove("is-open");
@@ -134,16 +132,22 @@ function setupHours() {
 function setupBooking() {
   const form = document.querySelector("[data-booking]");
   if (!form) return;
-  const error = form.querySelector("[data-form-error]");
+  const dateField = form.querySelector('[name="data"]');
+  if (dateField) {
+    const start = new Date();
+    const end = new Date(start);
+    end.setFullYear(end.getFullYear() + 1);
+    const iso = (value) => {
+      const month = String(value.getMonth() + 1).padStart(2, "0");
+      const day = String(value.getDate()).padStart(2, "0");
+      return `${value.getFullYear()}-${month}-${day}`;
+    };
+    dateField.min = iso(start);
+    dateField.max = iso(end);
+  }
   const status = form.querySelector("[data-form-status]");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!form.reportValidity()) {
-      error.hidden = false;
-      if (status) status.hidden = true;
-      return;
-    }
-    error.hidden = true;
     const data = new FormData(form);
     const date = formatDate(data.get("data"));
     const subject = `Marcação Green’s · ${data.get("tipo")} · ${date}`;
@@ -166,6 +170,7 @@ function setupMap() {
   const frame = document.querySelector("[data-map]");
   if (!frame) return;
   const button = frame.querySelector("[data-map-load]");
+  if (!button) return;
   button.addEventListener("click", () => {
     const iframe = document.createElement("iframe");
     iframe.title = "Mapa do Green’s no Parque Urbano de Tondela";

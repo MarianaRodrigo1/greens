@@ -56,6 +56,7 @@
 }
 
 :root {
+  color-scheme: light;
   --ink: #14241b;
   --forest: #173528;
   --leaf: #2f6a46;
@@ -532,7 +533,7 @@ address { font-style: normal; }
 .hours table { width: 100%; border-collapse: collapse; margin-bottom: 0.7rem; }
 .hours th, .hours td { text-align: left; padding: 0.7rem 0; border-bottom: 1px solid var(--line); font-weight: 420; }
 .hours td { text-align: right; font-variant-numeric: tabular-nums; }
-.hours .btn, .visit .btn { margin-top: 1.1rem; }
+.visit .btn { margin-top: 1.1rem; }
 .map-frame {
   min-height: 420px;
   border-radius: 18px;
@@ -567,16 +568,14 @@ address { font-style: normal; }
 .check { display: flex !important; grid-template-columns: none; align-items: center; gap: 0.45rem; min-height: 44px; text-transform: none; letter-spacing: 0; font-size: 1rem; }
 .span { grid-column: 1 / -1; }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem; }
-.form-error, .form-status { margin: 0; line-height: 1.45; text-transform: none; letter-spacing: 0; font-size: 1rem; font-weight: 420; }
-.form-error { color: #8a2f24; }
-.form-status { color: var(--leaf); }
+.form-status { margin: 0; line-height: 1.45; text-transform: none; letter-spacing: 0; font-size: 1rem; font-weight: 420; color: var(--leaf); }
 
 .call-cost {
   display: block;
   margin: 0.55rem 0 0;
   max-width: 38rem;
   color: var(--ink);
-  font-size: 0.80rem;
+  font-size: 0.8rem;
   font-weight: 420;
   line-height: 1.45;
   letter-spacing: 0;
@@ -584,9 +583,9 @@ address { font-style: normal; }
 }
 .menu .call-cost,
 .callbar .call-cost { color: var(--cream); }
-.legal-links { display: flex; flex-wrap: wrap; gap: 0.75rem 1.2rem; margin: 1rem 0 1rem 0; }
+.legal-links { display: flex; flex-wrap: wrap; gap: 0.75rem 1.2rem; margin: 1rem 0; }
 .legal-links a { color: var(--leaf); font-weight: 600; }
-.legal-note { margin: 0; font-size: 0.80rem; line-height: 1.5; text-transform: none; letter-spacing: 0; font-weight: 420; }
+.legal-note { margin: 0; font-size: 0.8rem; line-height: 1.5; text-transform: none; letter-spacing: 0; font-weight: 420; }
 .legal-note a { color: var(--leaf); }
 .map-placeholder {
   min-height: 460px;
@@ -636,6 +635,15 @@ address { font-style: normal; }
 .legal-page li { margin: 0 0 0.75rem; }
 .legal-page ul { margin: 0 0 0.8rem; padding-left: 1.15rem; }
 .legal-page a { color: var(--leaf); }
+.missing {
+  min-height: 100svh;
+  display: grid;
+  align-items: center;
+  padding: 4rem 1.2rem;
+}
+.missing .wrap { width: min(40rem, 100%); }
+.missing h1 { font-size: clamp(2.6rem, 6vw, 4.2rem); }
+.missing .btn { margin-top: 1.6rem; }
 
 .footer { background: var(--forest); color: var(--cream); padding: 2.6rem 0 5.5rem; }
 .footer-inner {
