@@ -133,8 +133,8 @@ class FTPS:
         for name, facts in self.ftp.mlsd(directory):
             if name in (".", "..") or facts.get("type") in ("cdir", "pdir"):
                 continue
-            if not directory and name == ".ftpquota":
-                # Pure-FTPd maintains this file in the jailed account root.
+            if not directory and name in (".ftpquota", ".nocache"):
+                # Pure-FTPd and the hosting cache manager maintain these files.
                 continue
             path = (directory + "/" if directory else "") + name
             safe_path(path)
