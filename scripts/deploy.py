@@ -313,7 +313,13 @@ class Deployment:
                 manifest, files = load(data)
             sha = manifest["sha"]
             if previous_state and previous_state["current"] == sha and not rollback:
-                self.check(manifest, files)
+                payload = {p: h for p, h in manifest["files"].items() if p != "deployment.json"}
+                retained_payload = {p: h for p, h in previous[1]["files"].items() if p != "deployment.json"}
+                if payload != retained_payload:
+                    raise RuntimeError("The same commit SHA produced different website files")
+                # A rerun has a new build timestamp/run URL; verify the artifact
+                # actually published for this commit rather than its new metadata.
+                self.check(previous[1], previous[2])
                 print("Release is already live; no changes made")
                 return
             if not previous_state:
