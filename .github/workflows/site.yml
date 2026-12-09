@@ -2,7 +2,7 @@ name: Website CI and production
 
 on:
   push:
-    branches: [main, production, ci/production-deployment]
+    branches: [main, production]
   pull_request:
     branches: [main, production]
   workflow_dispatch:

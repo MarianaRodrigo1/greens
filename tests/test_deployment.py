@@ -4,10 +4,11 @@ from pathlib import Path
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from deploy import Deployment, LOCK, MAINTENANCE, STATE, encoded
+from deploy import Deployment, FTPS, LOCK, MAINTENANCE, STATE, encoded
 from site_package import build, load
 
 
@@ -93,6 +94,17 @@ class Releases(unittest.TestCase):
             self.deployment.publish(self.archives[self.a], bootstrap=True)
         self.assertIn(MAINTENANCE, self.store.data)
 
+    def test_failed_maintenance_preparation_restores_wordpress_rules(self):
+        original = b"Original WordPress rewrite rules"
+        self.store.put(".htaccess", original)
+        def verify():
+            raise RuntimeError("maintenance was not honored")
+        with self.assertRaises(RuntimeError):
+            self.deployment.prepare(self.archives[self.a], True, verify)
+        self.assertEqual(self.store.read(".htaccess"), original)
+        self.assertNotIn(MAINTENANCE, self.store.data)
+        self.assertIsNone(self.store.read(".deploy/bootstrap.json"))
+
     def test_failed_publication_restores_previous_release(self):
         self.bootstrap()
         self.store.fail_rename = "index.html"
@@ -157,6 +169,15 @@ class Releases(unittest.TestCase):
             tar.addfile(info, io.BytesIO(b"x"))
         with self.assertRaises(ValueError):
             load(output.getvalue())
+
+    def test_pureftpd_quota_is_server_managed(self):
+        store = object.__new__(FTPS)
+        store.ftp = SimpleNamespace(mlsd=lambda path: [
+            (".ftpquota", {"type": "file"}),
+            (".well-known", {"type": "dir"}),
+            ("index.php", {"type": "file"}),
+        ])
+        self.assertEqual(store.files(), ["index.php"])
 
 
 if __name__ == "__main__":
