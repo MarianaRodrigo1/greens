@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from deploy import Deployment, FTPS, LOCK, MAINTENANCE, STATE, encoded
-from site_package import build, load
+from site_package import build, load, sha256
 
 
 class MemoryStore:
@@ -60,6 +60,19 @@ class Releases(unittest.TestCase):
             for commit in ("a" * 40, "b" * 40):
                 path = Path(directory) / (commit + ".tar.gz")
                 build(commit, output=path)
+                if commit == "b" * 40:
+                    # The failed promotion must restore changed page bytes, too.
+                    with tarfile.open(path, "r:gz") as archive:
+                        members = {item.name: archive.extractfile(item).read() for item in archive}
+                    members["site/404.html"] += b"\n<!-- second release fixture -->\n"
+                    manifest = json.loads(members["manifest.json"])
+                    manifest["files"]["404.html"] = sha256(members["site/404.html"])
+                    members["manifest.json"] = encoded(manifest)
+                    with tarfile.open(path, "w:gz") as archive:
+                        for name, body in members.items():
+                            info = tarfile.TarInfo(name)
+                            info.size = len(body)
+                            archive.addfile(info, io.BytesIO(body))
                 cls.archives[commit] = path.read_bytes()
 
     def setUp(self):
