@@ -1,0 +1,171 @@
+name: Website CI and production
+
+on:
+  push:
+    branches: [main, production, ci/production-deployment]
+  pull_request:
+    branches: [main, production]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Hosting operation (production branch only)
+        type: choice
+        options: [deploy, preflight, prepare, bootstrap, rollback]
+        default: deploy
+      backup_verified:
+        description: For prepare only - off-webroot WordPress files and database backup verified
+        type: boolean
+        default: false
+      release_sha:
+        description: For rollback only - full SHA of a retained successful release
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event_name != 'workflow_dispatch' || inputs.operation != 'rollback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - name: Validate source and build the release archive
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node --check main.js
+          python3 scripts/site_package.py package
+          python3 -m unittest discover -s tests -v
+          python3 scripts/site_package.py unpack
+      - name: Start Apache with the actual deployment configuration
+        run: |
+          docker build -t greens-ci-apache -f ci/Dockerfile .
+          docker run --detach --rm --name greens-ci-apache -p 127.0.0.1:8080:80 -v "$PWD/out/site:/usr/local/apache2/htdocs:ro" greens-ci-apache
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://localhost:8080/ >/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec greens-ci-apache httpd -t
+      - name: Verify HTTP, maintenance, security, and legacy redirects
+        run: python3 scripts/check_http.py
+      - name: Verify desktop and mobile behavior
+        run: npm run test:browser
+      - name: Save the exact validated package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site-${{ github.sha }}
+          path: out/site.tar.gz
+          if-no-files-found: error
+          retention-days: 90
+      - name: Print Apache logs on failure
+        if: failure()
+        run: docker logs greens-ci-apache || true
+
+  publish:
+    needs: validate
+    if: >-
+      github.ref == 'refs/heads/production' &&
+      github.event_name != 'pull_request' &&
+      needs.validate.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || vars.DEPLOY_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://greenbar.pt
+    concurrency:
+      group: greens-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_FTPS_HOST: cpanel122.dnscpanel.com
+      DEPLOY_FTPS_PORT: '21'
+      DEPLOY_FTPS_USER: ${{ secrets.DEPLOY_FTPS_USER }}
+      DEPLOY_FTPS_PASSWORD: ${{ secrets.DEPLOY_FTPS_PASSWORD }}
+      DEPLOY_ENABLED: ${{ vars.DEPLOY_ENABLED || 'false' }}
+      OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'deploy' }}
+      BACKUP_VERIFIED: ${{ inputs.backup_verified }}
+      GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: site-${{ github.sha }}
+          path: out
+      - name: Check release eligibility
+        id: eligible
+        shell: bash
+        run: |
+          set -euo pipefail
+          current=$(git ls-remote https://github.com/MarianaRodrigo1/greens.git refs/heads/production | cut -f1)
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            echo 'Superseded commit; no hosting changes.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$OPERATION" in
+            deploy) test "$DEPLOY_ENABLED" = true ;;
+            prepare) test "$DEPLOY_ENABLED" = false; test "$BACKUP_VERIFIED" = true ;;
+            bootstrap) test "$DEPLOY_ENABLED" = false ;;
+            preflight) ;;
+            *) echo 'Unsupported publication operation'; exit 1 ;;
+          esac
+          test -n "$DEPLOY_FTPS_USER"
+          test -n "$DEPLOY_FTPS_PASSWORD"
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - name: Publish or rehearse through verified FTPS
+        if: steps.eligible.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$OPERATION" = prepare ]; then
+            python3 scripts/deploy.py prepare --backup-verified
+          else
+            python3 scripts/deploy.py "$OPERATION"
+          fi
+          echo "Operation $OPERATION succeeded for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback' && github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://greenbar.pt
+    concurrency:
+      group: greens-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_FTPS_HOST: cpanel122.dnscpanel.com
+      DEPLOY_FTPS_USER: ${{ secrets.DEPLOY_FTPS_USER }}
+      DEPLOY_FTPS_PASSWORD: ${{ secrets.DEPLOY_FTPS_PASSWORD }}
+      DEPLOY_ENABLED: ${{ vars.DEPLOY_ENABLED || 'false' }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Restore a retained successful release
+        run: |
+          python3 scripts/deploy.py rollback --release-sha "$RELEASE_SHA"
+          echo "Restored retained release $RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,13 @@
+{
+  "redirects": {"menu/": "/#carta", "galeria/": "/#galeria", "eventos/": "/#eventos", "contactos/": "/#visita", "index.php": "/", "wp-sitemap.xml": "/sitemap.xml"},
+  "menus": {
+    "padaria-pastelaria": "wp-content/uploads/2023/02/padaria_green.pdf",
+    "petiscos": "wp-content/uploads/2023/02/petiscos_green.pdf",
+    "pratos-principais": "wp-content/uploads/2023/02/pratos_princioais.pdf",
+    "sopas": "wp-content/uploads/2023/02/sopas_green.pdf",
+    "bebidas": "wp-content/uploads/2023/02/bebidas_green.pdf",
+    "sobremesas": "wp-content/uploads/2023/02/sobremesa_cs6_compressed.pdf",
+    "sobremesas-2": "wp-content/uploads/2023/03/sobremesas.pdf"
+  },
+  "project_document": "wp-content/uploads/2023/06/FICHA-DE-PROJETO-PARA-WEB_GreenBar_300523.pdf"
+}
