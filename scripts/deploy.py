@@ -112,6 +112,9 @@ class FTPS:
         for name, facts in self.ftp.mlsd(directory):
             if name in (".", "..") or facts.get("type") in ("cdir", "pdir"):
                 continue
+            if not directory and name == ".ftpquota":
+                # Pure-FTPd maintains this file in the jailed account root.
+                continue
             path = (directory + "/" if directory else "") + name
             safe_path(path)
             if facts.get("type") == "dir":
@@ -186,6 +189,13 @@ def checked_smoke(base, manifest, files, *, canonical=False):
             time.sleep(2)
 
 
+def maintenance_smoke(base):
+    for path in ("", "index.html", "main.js"):
+        status, _, headers = request(base, path)
+        if status != 503 or headers.get("Retry-After") != "60":
+            raise RuntimeError(f"Maintenance gate did not protect {path or '/'}")
+
+
 class Deployment:
     def __init__(self, store, check):
         self.store, self.check = store, check
@@ -231,18 +241,30 @@ class Deployment:
             raise ValueError("Retained release identity mismatch")
         return data, manifest, files
 
-    def prepare(self, data, confirmed_backup=False):
+    def prepare(self, data, confirmed_backup=False, verify=None):
         if not confirmed_backup:
             raise RuntimeError("Preparing cutover requires --backup-verified after verifying the off-webroot WordPress backup")
         manifest, files = load(data)
         with self.acquire():
             if self.state():
                 raise RuntimeError("Cutover preparation is only for the first WordPress migration")
+            original_config = self.store.read(".htaccess")
             self.store.put(".deploy/.htaccess", PROTECTION)
-            self.store.put(MAINTENANCE, b"First cutover in progress\n")
-            self.store.put("maintenance.html", files["maintenance.html"])
-            self.store.put(".htaccess", files[".htaccess"])
-            self.store.put(".deploy/bootstrap.json", encoded({"sha": manifest["sha"]}))
+            try:
+                self.store.put(MAINTENANCE, b"First cutover in progress\n")
+                self.store.put("maintenance.html", files["maintenance.html"])
+                self.store.put(".htaccess", files[".htaccess"])
+                if verify:
+                    verify()
+                self.store.put(".deploy/bootstrap.json", encoded({"sha": manifest["sha"]}))
+            except BaseException:
+                self.store.connect()
+                if original_config is not None:
+                    self.store.put(".htaccess", original_config)
+                else:
+                    self.store.delete(".htaccess")
+                self.store.delete(MAINTENANCE)
+                raise
         print("Maintenance enabled. Archive/move WordPress using the runbook, then run bootstrap for this exact SHA.")
 
     def restore_files(self, files, remove):
@@ -393,7 +415,8 @@ def main():
         if args.operation == "preflight":
             preflight(store, args.base_url)
         elif args.operation == "prepare":
-            deployment.prepare(Path(args.archive).read_bytes(), args.backup_verified)
+            deployment.prepare(Path(args.archive).read_bytes(), args.backup_verified,
+                               lambda: maintenance_smoke(args.base_url))
         elif args.operation == "rollback":
             if os.environ.get("DEPLOY_ENABLED", "true").lower() != "false":
                 raise RuntimeError("Pause automatic deployments (DEPLOY_ENABLED=false) before rollback")

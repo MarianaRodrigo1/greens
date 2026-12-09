@@ -33,10 +33,6 @@ Verify environment branch policies and secret names before enabling deployments.
 An environment implicitly created by a workflow has no branch restrictions and is
 not a completed setup. Repository-level secrets are not a substitute.
 
-The feature branch `ci/production-deployment` also runs validation during initial
-implementation; it has no path to a hosting job. Remove that extra push trigger
-after the implementation branch is retired.
-
 ## First migration: WordPress to static files
 
 Keep `DEPLOY_ENABLED=false` throughout these steps. Keep an operator in cPanel
@@ -51,8 +47,11 @@ until the first static release passes public smoke checks.
    WordPress files. Do not proceed if it fails.
 3. Create and verify a cPanel full-account backup in the home directory, outside
    `public_html`. It must include the WordPress database, uploads, configuration,
-   and original hidden files. Verify archive integrity and inspect its contents;
-   keep a local protected copy. Never commit or upload this backup to GitHub.
+   and original hidden files. Keep this backup on the hosting server, as requested
+   for this migration. Verify it by extracting a copy into a new private directory
+   outside the web root and checking the WordPress files and SQL dump. Never
+   commit or upload the backup to GitHub or export it to another destination
+   without the owner's explicit authorization.
 4. Record the current production SHA and the successful CI artifact for it. Avoid
    further production commits until bootstrap completes; preparation records this
    exact SHA.
@@ -61,7 +60,7 @@ until the first static release passes public smoke checks.
    records the prepared SHA. Confirm public requests return 503 with Retry-After.
 6. In cPanel, move the retired WordPress files/directories into a dated archive
    outside the document root. Preserve `.deploy`, `.well-known`, `cgi-bin`, the new
-   `.htaccess`, and `maintenance.html`. The original WordPress `.htaccess` must
+   `.htaccess`, `maintenance.html`, and Pure-FTPd's `.ftpquota`. The original WordPress `.htaccess` must
    already be in the verified backup. Keep the database intact. All legacy
    WordPress files, including old dotfiles and logs, must leave the document root;
    bootstrap refuses unexpected files.
