@@ -100,6 +100,15 @@ class Releases(unittest.TestCase):
         self.assertEqual(before, self.store.data)
         self.assertEqual(json.loads(self.store.read(STATE))["current"], self.a)
 
+    def test_rerun_with_new_build_metadata_keeps_the_live_artifact(self):
+        self.bootstrap()
+        before = dict(self.store.data)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rerun.tar.gz'
+            build(self.a, run_url='a-new-workflow-run', output=path)
+            self.deployment.publish(path.read_bytes())
+        self.assertEqual(before, self.store.data)
+
     def test_wordpress_must_be_archived_before_bootstrap(self):
         self.store.put("wp-config.php", b"database secrets")
         self.deployment.prepare(self.archives[self.a], True)
