@@ -73,21 +73,42 @@ class FTPS:
 
     def read(self, path):
         safe_path(path)
-        data = io.BytesIO()
-        try:
-            self.ftp.retrbinary("RETR " + path, data.write)
-        except ftplib.error_perm as error:
-            if str(error).startswith("550"):
-                return None
-            raise
-        return data.getvalue()
+        for attempt in range(3):
+            data = io.BytesIO()
+            try:
+                self.ftp.retrbinary("RETR " + path, data.write)
+                return data.getvalue()
+            except ftplib.error_perm as error:
+                if str(error).startswith("550"):
+                    return None
+                raise
+            except (OSError, EOFError, ftplib.error_temp):
+                if attempt == 2:
+                    raise
+                print(f"FTPS download interrupted for {path}; reconnecting", flush=True)
+                self.connect()
 
     def put(self, path, data):
         safe_path(path)
-        self.ensure(path)
-        temp = path + ".upload-" + secrets.token_hex(6)
-        self.ftp.storbinary("STOR " + temp, io.BytesIO(data))
-        self.ftp.rename(temp, path)
+        for attempt in range(3):
+            temp = path + ".upload-" + secrets.token_hex(6)
+            try:
+                self.ensure(path)
+                self.ftp.storbinary("STOR " + temp, io.BytesIO(data), blocksize=262144)
+                self.ftp.rename(temp, path)
+                return
+            except (OSError, EOFError, ftplib.error_temp):
+                print(f"FTPS upload interrupted for {path}; reconnecting ({attempt + 1}/3)", flush=True)
+                try:
+                    # Preserve a useful server-side reason (quota, connection drop, etc.).
+                    self.ftp.sock.settimeout(2)
+                    self.ftp.getresp()
+                except Exception as reply:
+                    print(f"FTP response: {reply}", flush=True)
+                self.connect()
+                self.delete(temp)
+                if attempt == 2:
+                    raise RuntimeError(f"FTPS upload failed after retries: {path}")
 
     def rename(self, source, target):
         safe_path(source)
@@ -215,7 +236,12 @@ class Deployment:
                 self.store.delete(LOCK + "/owner.json")
                 self.store.rmdir(LOCK)
             except Exception:
-                print("Lock cleanup failed; inspect .deploy/lock before retrying", file=sys.stderr)
+                try:
+                    self.store.connect()
+                    self.store.delete(LOCK + "/owner.json")
+                    self.store.rmdir(LOCK)
+                except Exception:
+                    print("Lock cleanup failed; inspect .deploy/lock before retrying", file=sys.stderr)
 
     def state(self):
         data = self.store.read(STATE)
@@ -309,14 +335,17 @@ class Deployment:
                 self.store.put(target, body)
                 if self.store.read(target) != body:
                     raise RuntimeError(f"Staged upload checksum mismatch: {path}")
+            print(f"Staged and verified {len(files)} files for {sha}", flush=True)
             archive_path = f".deploy/releases/{sha}/site.tar.gz"
             self.store.put(archive_path, data)
             if self.store.read(archive_path) != data:
                 raise RuntimeError("Retained archive checksum mismatch")
+            print("Stored and verified the retained release archive", flush=True)
             touched = False
             try:
                 self.store.put(MAINTENANCE, b"Publication in progress\n")
                 touched = True
+                print("Maintenance enabled; promoting the validated files", flush=True)
                 ordered = sorted(set(files) - {".htaccess", "deployment.json"}) + [".htaccess", "deployment.json"]
                 for path in ordered:
                     self.store.rename(incoming + "/" + path, path)

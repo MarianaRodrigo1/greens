@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from deploy import Deployment, FTPS, LOCK, MAINTENANCE, STATE, encoded
-from site_package import build, load
+from site_package import build, load, sha256
 
 
 class MemoryStore:
@@ -60,6 +60,19 @@ class Releases(unittest.TestCase):
             for commit in ("a" * 40, "b" * 40):
                 path = Path(directory) / (commit + ".tar.gz")
                 build(commit, output=path)
+                if commit == "b" * 40:
+                    # The failed promotion must restore changed page bytes, too.
+                    with tarfile.open(path, "r:gz") as archive:
+                        members = {item.name: archive.extractfile(item).read() for item in archive}
+                    members["site/404.html"] += b"\n<!-- second release fixture -->\n"
+                    manifest = json.loads(members["manifest.json"])
+                    manifest["files"]["404.html"] = sha256(members["site/404.html"])
+                    members["manifest.json"] = encoded(manifest)
+                    with tarfile.open(path, "w:gz") as archive:
+                        for name, body in members.items():
+                            info = tarfile.TarInfo(name)
+                            info.size = len(body)
+                            archive.addfile(info, io.BytesIO(body))
                 cls.archives[commit] = path.read_bytes()
 
     def setUp(self):
@@ -178,6 +191,54 @@ class Releases(unittest.TestCase):
             ("index.php", {"type": "file"}),
         ])
         self.assertEqual(store.files(), ["index.php"])
+
+    def test_interrupted_upload_reconnects_before_retrying(self):
+        store = object.__new__(FTPS)
+        files = {}
+        calls = []
+        class FakeFTP:
+            sock = SimpleNamespace(settimeout=lambda timeout: None)
+            def storbinary(self, command, stream, blocksize):
+                calls.append(command)
+                if len(calls) == 1:
+                    raise BrokenPipeError("controlled interrupted transfer")
+                files[command[5:]] = stream.read()
+            def rename(self, source, target): files[target] = files.pop(source)
+            def getresp(self): return '226 recovered'
+        store.ftp = FakeFTP()
+        store.ensure = lambda path: None
+        store.connect = lambda: calls.append('reconnect')
+        store.delete = lambda path: files.pop(path, None)
+        store.put('index.html', b'complete file')
+        self.assertIn('reconnect', calls)
+        self.assertEqual(files['index.html'], b'complete file')
+
+    def test_interrupted_download_discards_partial_data(self):
+        store = object.__new__(FTPS)
+        calls = []
+        class FakeFTP:
+            def retrbinary(self, command, receive):
+                calls.append(command)
+                if len(calls) == 1:
+                    receive(b'partial')
+                    raise ConnectionError('controlled interrupted download')
+                receive(b'complete')
+        store.ftp = FakeFTP()
+        store.connect = lambda: None
+        self.assertEqual(store.read('index.html'), b'complete')
+
+    def test_lock_cleanup_reconnects_after_a_lost_connection(self):
+        original_delete = self.store.delete
+        failed = []
+        def delete(path):
+            if path == LOCK + '/owner.json' and not failed:
+                failed.append(True)
+                raise ConnectionError('controlled cleanup connection failure')
+            original_delete(path)
+        self.store.delete = delete
+        with self.assertRaises(RuntimeError):
+            self.deployment.publish(self.archives[self.a])
+        self.assertNotIn(LOCK, self.store.dirs)
 
 
 if __name__ == "__main__":
