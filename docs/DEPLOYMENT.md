@@ -47,8 +47,11 @@ until the first static release passes public smoke checks.
    WordPress files. Do not proceed if it fails.
 3. Create and verify a cPanel full-account backup in the home directory, outside
    `public_html`. It must include the WordPress database, uploads, configuration,
-   and original hidden files. Verify archive integrity and inspect its contents;
-   keep a local protected copy. Never commit or upload this backup to GitHub.
+   and original hidden files. Keep this backup on the hosting server, as requested
+   for this migration. Verify it by extracting a copy into a new private directory
+   outside the web root and checking the WordPress files and SQL dump. Never
+   commit or upload the backup to GitHub or export it to another destination
+   without the owner's explicit authorization.
 4. Record the current production SHA and the successful CI artifact for it. Avoid
    further production commits until bootstrap completes; preparation records this
    exact SHA.
