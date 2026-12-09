@@ -179,6 +179,54 @@ class Releases(unittest.TestCase):
         ])
         self.assertEqual(store.files(), ["index.php"])
 
+    def test_interrupted_upload_reconnects_before_retrying(self):
+        store = object.__new__(FTPS)
+        files = {}
+        calls = []
+        class FakeFTP:
+            sock = SimpleNamespace(settimeout=lambda timeout: None)
+            def storbinary(self, command, stream, blocksize):
+                calls.append(command)
+                if len(calls) == 1:
+                    raise BrokenPipeError("controlled interrupted transfer")
+                files[command[5:]] = stream.read()
+            def rename(self, source, target): files[target] = files.pop(source)
+            def getresp(self): return '226 recovered'
+        store.ftp = FakeFTP()
+        store.ensure = lambda path: None
+        store.connect = lambda: calls.append('reconnect')
+        store.delete = lambda path: files.pop(path, None)
+        store.put('index.html', b'complete file')
+        self.assertIn('reconnect', calls)
+        self.assertEqual(files['index.html'], b'complete file')
+
+    def test_interrupted_download_discards_partial_data(self):
+        store = object.__new__(FTPS)
+        calls = []
+        class FakeFTP:
+            def retrbinary(self, command, receive):
+                calls.append(command)
+                if len(calls) == 1:
+                    receive(b'partial')
+                    raise ConnectionError('controlled interrupted download')
+                receive(b'complete')
+        store.ftp = FakeFTP()
+        store.connect = lambda: None
+        self.assertEqual(store.read('index.html'), b'complete')
+
+    def test_lock_cleanup_reconnects_after_a_lost_connection(self):
+        original_delete = self.store.delete
+        failed = []
+        def delete(path):
+            if path == LOCK + '/owner.json' and not failed:
+                failed.append(True)
+                raise ConnectionError('controlled cleanup connection failure')
+            original_delete(path)
+        self.store.delete = delete
+        with self.assertRaises(RuntimeError):
+            self.deployment.publish(self.archives[self.a])
+        self.assertNotIn(LOCK, self.store.dirs)
+
 
 if __name__ == "__main__":
     unittest.main()
