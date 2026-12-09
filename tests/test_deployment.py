@@ -196,6 +196,7 @@ class Releases(unittest.TestCase):
         store = object.__new__(FTPS)
         store.ftp = SimpleNamespace(mlsd=lambda path: [
             (".ftpquota", {"type": "file"}),
+            (".nocache", {"type": "file"}),
             (".well-known", {"type": "dir"}),
             ("index.php", {"type": "file"}),
         ])
