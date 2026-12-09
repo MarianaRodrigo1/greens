@@ -1,5 +1,22 @@
 # Deployment and recovery runbook
 
+## Production status — 9 December 2026
+
+The WordPress-to-static migration is complete. The [first production release](https://github.com/MarianaRodrigo1/greens/actions/runs/48376273217)
+passed CI, protected FTPS publication, and public checksum/HTTP checks. The
+`production` environment has its exact branch restriction and dedicated FTPS
+secrets; `DEPLOY_ENABLED=true` enables automatic releases. The original WordPress
+files, unchanged database, and verified full-account backup remain on the hosting
+server outside the web root. The retired Softaculous registration was removed
+without deleting files, the database, or its user.
+
+For routine work, commit or merge into **production**, then open [Actions → Website
+CI and production](https://github.com/MarianaRodrigo1/greens/actions/workflows/site.yml)
+and select the newest run for that branch. Both **validate** and **publish** must
+succeed. Check [deployment.json](https://greenbar.pt/deployment.json) for the live
+SHA and workflow link. The setup and first-migration instructions below are for
+recreating this configuration or performing disaster recovery.
+
 ## Verified hosting baseline — 9 December 2026
 
 - Site: https://greenbar.pt/; `www` redirects to the apex.
