@@ -1,6 +1,29 @@
 DirectoryIndex index.html
 Options -Indexes -MultiViews
 ErrorDocument 404 /404.html
+ErrorDocument 503 /maintenance.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Never serve deployment archives, state, dotfiles, or retired PHP entrypoints.
+  RewriteRule (^|/)\.(?!well-known(?:/|$)) - [F,END]
+
+  RewriteCond %{HTTP_HOST} ^www\.greenbar\.pt$ [NC]
+  RewriteRule ^ https://greenbar.pt%{REQUEST_URI} [R=301,L,NE]
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteCond %{HTTP_HOST} ^greenbar\.pt$ [NC]
+  RewriteRule ^ https://greenbar.pt%{REQUEST_URI} [R=301,L,NE]
+
+  RewriteCond %{DOCUMENT_ROOT}/.deploy/maintenance -f
+  RewriteCond %{REQUEST_URI} !^/maintenance\.html$
+  RewriteCond %{REQUEST_URI} !^/\.well-known/
+  RewriteCond %{THE_REQUEST} !\s/+\.well-known/ [NC]
+  RewriteRule ^ - [R=503,L]
+
+  # GENERATED_LEGACY_REDIRECTS
+  RewriteRule \.(php[0-9]?|phtml|phar)$ - [F,END,NC]
+</IfModule>
 
 <IfModule mod_mime.c>
   AddType font/woff2 .woff2
@@ -20,21 +43,7 @@ ErrorDocument 404 /404.html
   Header always set Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action mailto:; script-src 'self' 'sha256-qOhFsq0QMV2REqNwk5hGH5bZE9SkX6gt6yeyKdYPv+U='; style-src 'self'; img-src 'self'; font-src 'self'; frame-src https://www.openstreetmap.org; connect-src 'self'"
   Header always set Strict-Transport-Security "max-age=15552000"
 
-  <FilesMatch "\.(html)$">
-    Header set Cache-Control "no-cache"
-  </FilesMatch>
-  <FilesMatch "\.(css|js)$">
-    Header set Cache-Control "public, max-age=86400"
-  </FilesMatch>
-  <FilesMatch "\.(woff2|jpg|jpeg|png|svg|webp)$">
-    Header set Cache-Control "public, max-age=2592000"
-  </FilesMatch>
-</IfModule>
-
-<IfModule mod_rewrite.c>
-  RewriteEngine On
-  RewriteCond %{HTTPS} !=on
-  RewriteCond %{HTTP:X-Forwarded-Proto} !https
-  RewriteCond %{HTTP_HOST} !^localhost(:\d+)?$ [NC]
-  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  # Asset filenames are mutable: revalidate them on each visit.
+  Header always set Cache-Control "no-cache"
+  Header always set Retry-After "60" "expr=%{REQUEST_STATUS} == 503"
 </IfModule>

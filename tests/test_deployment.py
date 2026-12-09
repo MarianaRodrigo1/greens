@@ -1,0 +1,163 @@
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from deploy import Deployment, LOCK, MAINTENANCE, STATE, encoded
+from site_package import build, load
+
+
+class MemoryStore:
+    def __init__(self):
+        self.data, self.dirs = {}, set()
+        self.fail_rename = None
+
+    def connect(self):
+        pass
+
+    def ensure(self, path):
+        bits = path.split("/")
+        self.dirs.update("/".join(bits[:i]) for i in range(1, len(bits)))
+
+    def mkdir(self, path):
+        if path in self.dirs:
+            raise RuntimeError("exists")
+        self.dirs.add(path)
+
+    def read(self, path):
+        return self.data.get(path)
+
+    def put(self, path, data):
+        self.ensure(path)
+        self.data[path] = data
+
+    def rename(self, source, target):
+        if target == self.fail_rename:
+            self.fail_rename = None
+            raise ConnectionError("injected publication failure")
+        self.put(target, self.data.pop(source))
+
+    def delete(self, path):
+        self.data.pop(path, None)
+
+    def rmdir(self, path):
+        self.dirs.discard(path)
+
+    def files(self):
+        return [p for p in self.data if not p.startswith((".deploy/", ".well-known/", "cgi-bin/"))]
+
+
+class Releases(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as directory:
+            cls.archives = {}
+            for commit in ("a" * 40, "b" * 40):
+                path = Path(directory) / (commit + ".tar.gz")
+                build(commit, output=path)
+                cls.archives[commit] = path.read_bytes()
+
+    def setUp(self):
+        self.store = MemoryStore()
+        self.check_calls = []
+        self.deployment = Deployment(self.store, self.check)
+        self.a, self.b = "a" * 40, "b" * 40
+
+    def check(self, manifest, files):
+        self.assertNotIn(MAINTENANCE, self.store.data)
+        for path, body in files.items():
+            self.assertEqual(self.store.read(path), body)
+        self.check_calls.append(manifest["sha"])
+
+    def bootstrap(self):
+        self.deployment.prepare(self.archives[self.a], True)
+        self.deployment.publish(self.archives[self.a], bootstrap=True)
+
+    def test_explicit_bootstrap_and_idempotent_deploy(self):
+        with self.assertRaises(RuntimeError):
+            self.deployment.publish(self.archives[self.a])
+        self.bootstrap()
+        before = dict(self.store.data)
+        self.deployment.publish(self.archives[self.a])
+        self.assertEqual(before, self.store.data)
+        self.assertEqual(json.loads(self.store.read(STATE))["current"], self.a)
+
+    def test_wordpress_must_be_archived_before_bootstrap(self):
+        self.store.put("wp-config.php", b"database secrets")
+        self.deployment.prepare(self.archives[self.a], True)
+        with self.assertRaisesRegex(RuntimeError, "unmanaged"):
+            self.deployment.publish(self.archives[self.a], bootstrap=True)
+        self.assertIn(MAINTENANCE, self.store.data)
+
+    def test_failed_publication_restores_previous_release(self):
+        self.bootstrap()
+        self.store.fail_rename = "index.html"
+        with self.assertRaises(ConnectionError):
+            self.deployment.publish(self.archives[self.b])
+        self.assertEqual(json.loads(self.store.read(STATE))["current"], self.a)
+        self.assertNotIn(MAINTENANCE, self.store.data)
+        self.check(*load(self.archives[self.a]))
+
+    def test_failed_public_smoke_check_restores_previous_release(self):
+        self.bootstrap()
+        def check(manifest, files):
+            if manifest["sha"] == self.b:
+                raise RuntimeError("injected public health failure")
+            self.check(manifest, files)
+        self.deployment.check = check
+        with self.assertRaisesRegex(RuntimeError, "health failure"):
+            self.deployment.publish(self.archives[self.b])
+        self.assertEqual(json.loads(self.store.read(STATE))["current"], self.a)
+        self.assertNotIn(MAINTENANCE, self.store.data)
+
+    def test_failed_recovery_keeps_maintenance(self):
+        self.bootstrap()
+        self.store.fail_rename = "index.html"
+        original_put = self.store.put
+        def put(path, data):
+            if path == "index.html":
+                raise ConnectionError("injected recovery failure")
+            original_put(path, data)
+        self.store.put = put
+        with self.assertRaises(ConnectionError):
+            self.deployment.publish(self.archives[self.b])
+        self.assertIn(MAINTENANCE, self.store.data)
+
+    def test_lock_blocks_competing_publisher(self):
+        self.store.dirs.add(LOCK)
+        with self.assertRaisesRegex(RuntimeError, "lock"):
+            self.deployment.publish(self.archives[self.a])
+        self.assertIn(LOCK, self.store.dirs)
+
+    def test_drift_blocks_publication_and_manual_rollback_repairs_it(self):
+        self.bootstrap()
+        self.store.put("index.html", b"unexpected edit")
+        with self.assertRaisesRegex(RuntimeError, "drift"):
+            self.deployment.publish(self.archives[self.b])
+        self.deployment.publish(rollback=self.a)
+        self.check(*load(self.archives[self.a]))
+
+    def test_rollback_selects_only_successful_retained_releases(self):
+        self.bootstrap()
+        with self.assertRaisesRegex(RuntimeError, "retained"):
+            self.deployment.publish(rollback=self.b)
+        self.deployment.publish(self.archives[self.b])
+        self.deployment.publish(rollback=self.a)
+        self.assertEqual(json.loads(self.store.read(STATE))["current"], self.a)
+
+    def test_archive_rejects_traversal(self):
+        output = io.BytesIO()
+        with tarfile.open(fileobj=output, mode="w:gz") as tar:
+            info = tarfile.TarInfo("../outside")
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+        with self.assertRaises(ValueError):
+            load(output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
